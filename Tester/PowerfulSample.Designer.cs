@@ -1,4 +1,12 @@
-﻿using FastColoredTextBoxNS;
+﻿/*
+ * Author: Nikolay Dvurechensky
+ * Site: https://dvurechensky.pro/
+ * Gmail: dvurechenskysoft@gmail.com
+ * Last Updated: 24 апреля 2026 07:12:09
+ * Version: 1.0.421
+ */
+
+using FastColoredTextBoxNS;
 namespace Tester
 {
     partial class PowerfulSample
