@@ -125,7 +125,9 @@ namespace FastColoredTextBoxNS
         private int reservedCountOfLineNumberChars = 1;
         private int zoom = 100;
         private Size localAutoScrollMinSize;
- 
+        private bool mouseIsWholeWordSelection;
+        private Range mouseIsWholeWordSelectionBaseRange;
+
         /// <summary>
         /// Constructor
         /// </summary>
@@ -5481,6 +5483,7 @@ namespace FastColoredTextBoxNS
         {
             base.OnEnter(e);
             mouseIsDrag = false;
+            mouseIsWholeWordSelection = false;
             mouseIsDragDrop = false;
             draggedRange = null;
         }
@@ -5505,7 +5508,8 @@ namespace FastColoredTextBoxNS
             {
                 DeactivateMiddleClickScrollingMode();
                 mouseIsDrag = false;
-                if(e.Button == System.Windows.Forms.MouseButtons.Middle)
+                mouseIsWholeWordSelection = false;
+                if (e.Button == System.Windows.Forms.MouseButtons.Middle)
                     RestoreScrollsAfterMiddleClickScrollingMode();
                 return;
             }
@@ -5522,6 +5526,7 @@ namespace FastColoredTextBoxNS
                 if (marker != null)
                 {
                     mouseIsDrag = false;
+                    mouseIsWholeWordSelection = false;
                     mouseIsDragDrop = false;
                     draggedRange = null;
                     OnMarkerClick(e, marker);
@@ -5539,11 +5544,11 @@ namespace FastColoredTextBoxNS
 
                     if (e.Clicks == 2)
                     {
-                        mouseIsDrag = false;
                         mouseIsDragDrop = false;
-                        draggedRange = null;
+                        mouseIsWholeWordSelection = true;
 
                         SelectWord(p);
+                        mouseIsWholeWordSelectionBaseRange = Selection.Clone();
                         return;
                     }
 
@@ -5553,6 +5558,7 @@ namespace FastColoredTextBoxNS
                     {
                         mouseIsDragDrop = true;
                         mouseIsDrag = false;
+                        mouseIsWholeWordSelection = false;
                     }
                 }
                 else
@@ -5627,21 +5633,41 @@ namespace FastColoredTextBoxNS
             {
                 ChangeFontSize(2 * Math.Sign(e.Delta));
                 ((HandledMouseEventArgs)e).Handled = true;
+                DeactivateMiddleClickScrollingMode();
+                return;
+            }
+
+            int mouseWheelScrollLinesSetting = SystemInformation.MouseWheelScrollLines;
+            if (HorizontalScroll.Visible && (ModifierKeys & Keys.Shift) == Keys.Shift)
+            {
+                DoHorizontalScroll(mouseWheelScrollLinesSetting, e.Delta);
+                ((HandledMouseEventArgs)e).Handled = true;
             }
             else
             if (VerticalScroll.Visible || !ShowScrollBars)
             {
-                //base.OnMouseWheel(e);
-
-                // Determine scoll offset
-                int mouseWheelScrollLinesSetting = GetControlPanelWheelScrollLinesValue();
-
                 DoScrollVertical(mouseWheelScrollLinesSetting, e.Delta);
 
                 ((HandledMouseEventArgs)e).Handled = true;
             }
 
             DeactivateMiddleClickScrollingMode();
+        }
+
+        private void DoHorizontalScroll(int countLines, int direction)
+        {
+            var scrollAmount = countLines * 15;
+            var newValue = HorizontalScroll.Value - Math.Sign(direction) * scrollAmount;
+            var maxScroll = Math.Max(0, AutoScrollMinSize.Width - ClientSize.Width);
+            var newScrollValue = newValue < 0 ? 0 : newValue > maxScroll ? maxScroll : newValue;
+
+            var ea =
+                new ScrollEventArgs(direction > 0 ? ScrollEventType.SmallDecrement : ScrollEventType.SmallIncrement,
+                    HorizontalScroll.Value,
+                    newScrollValue,
+                    ScrollOrientation.HorizontalScroll);
+
+            OnScroll(ea);
         }
 
         private void DoScrollVertical(int countLines, int direction)
@@ -5665,35 +5691,6 @@ namespace FastColoredTextBoxNS
                                         ScrollOrientation.VerticalScroll);
 
                 OnScroll(ea);
-            }
-        }
-
-        /// <summary>
-        /// Gets the value for the system control panel mouse wheel scroll settings.
-        /// The value returns the number of lines that shall be scolled if the user turns the mouse wheet one step.
-        /// </summary>
-        /// <remarks>
-        /// This methods gets the "WheelScrollLines" value our from the registry key "HKEY_CURRENT_USER\Control Panel\Desktop".
-        /// If the value of this option is 0, the screen will not scroll when the mouse wheel is turned.
-        /// If the value of this option is -1 or is greater than the number of lines visible in the window,
-        /// the screen will scroll up or down by one page.
-        /// </remarks>
-        /// <returns>
-        /// Number of lines to scrol l when the mouse wheel is turned
-        /// </returns>
-        private static int GetControlPanelWheelScrollLinesValue()
-        {
-            try
-            {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", false))
-                {
-                    return Convert.ToInt32(key.GetValue("WheelScrollLines"));
-                }
-            }
-            catch
-            {
-                // Use default value
-                return 1;
             }
         }
 
@@ -5819,19 +5816,43 @@ namespace FastColoredTextBoxNS
                 }
                 else if (place != Selection.Start)
                 {
-                    Place oldEnd = Selection.End;
-                    Selection.BeginUpdate();
-                    if (Selection.ColumnSelectionMode)
+                    if (mouseIsWholeWordSelection)
                     {
-                        Selection.Start = place;
-                        Selection.ColumnSelectionMode = true;
+                        Selection.BeginUpdate();
+                        var oldSelection = Selection.Clone();
+                        SelectWord(place);
+
+                        if (Selection.End >= mouseIsWholeWordSelectionBaseRange.End)
+                        {
+                            Selection.Start = (mouseIsWholeWordSelectionBaseRange.Start > Selection.Start) ? mouseIsWholeWordSelectionBaseRange.Start : Selection.Start;
+                            Selection.End = mouseIsWholeWordSelectionBaseRange.End;
+                        }
+                        else if (Selection.Start < mouseIsWholeWordSelectionBaseRange.End)
+                        {
+                            Selection.Start = new Place(Selection.End.iChar, Selection.End.iLine);
+                            Selection.End = mouseIsWholeWordSelectionBaseRange.Start;
+                        }
+
+                        Selection.EndUpdate();
+                        DoCaretVisible();
+                        Invalidate();
                     }
                     else
-                        Selection.Start = place;
-                    Selection.End = oldEnd;
-                    Selection.EndUpdate();
-                    DoCaretVisible();
-                    Invalidate();
+                    {
+                        Place oldEnd = Selection.End;
+                        Selection.BeginUpdate();
+                        if (Selection.ColumnSelectionMode)
+                        {
+                            Selection.Start = place;
+                            Selection.ColumnSelectionMode = true;
+                        }
+                        else
+                            Selection.Start = place;
+                        Selection.End = oldEnd;
+                        Selection.EndUpdate();
+                        DoCaretVisible();
+                        Invalidate();
+                    }
                     return;
                 }
             }
